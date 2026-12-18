@@ -1,0 +1,16 @@
+services:
+  universal-sonar:
+    image: ${UNIVERSAL_SONAR_IMAGE:-ghcr.io/nemethzozzi/universal-sonar:latest}
+    volumes:
+      - ${PROJECT_DIR:-.}:/app:ro
+    environment:
+      AUTO_DETECT: "${AUTO_DETECT:-true}"
+      MODE: "${MODE:-auto}"
+      DRY_RUN: "${DRY_RUN:-false}"
+      PRETTIER_CHECK: "${PRETTIER_CHECK:-false}"
+      SONAR_HOST_URL: "${SONAR_HOST_URL:?SONAR_HOST_URL is required}"
+      SONAR_TOKEN: "${SONAR_TOKEN:?SONAR_TOKEN is required}"
+      SONAR_PROJECT_KEY: "${SONAR_PROJECT_KEY:-}"
+      SONAR_PROJECT_NAME: "${SONAR_PROJECT_NAME:-}"
+      QUALITY_GATE: "${QUALITY_GATE:-false}"
+    restart: "no"

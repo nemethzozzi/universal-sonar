@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+/bin/
+/universal-sonar
+*.out
+.scannerwork/
+sonar-issues.json
+sonar-issues.md
+

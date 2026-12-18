@@ -1,0 +1,21 @@
+- id: universal-sonar-prettier
+  name: Universal Sonar Prettier Check
+  description: Check code formatting with Prettier inside the Universal Sonar container.
+  entry: universal-sonar format
+  language: docker_image
+  types_or: [javascript, jsx, ts, tsx, vue, css, scss, html, json, yaml, markdown]
+  pass_filenames: true
+
+- id: universal-sonar-detect
+  name: Universal Sonar Stack Detection
+  description: Validate stack detection and check for configuration conflicts.
+  entry: universal-sonar detect
+  language: docker_image
+  pass_filenames: false
+
+- id: universal-sonar-analyze
+  name: Universal Sonar Quality Gate
+  description: Run SonarQube analysis and fail if the Quality Gate fails (requires SONAR_HOST_URL and SONAR_TOKEN).
+  entry: universal-sonar analyze --quality-gate
+  language: docker_image
+  pass_filenames: false

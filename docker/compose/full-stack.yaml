@@ -1,0 +1,67 @@
+services:
+  sonarqube:
+    image: sonarqube:24.12.0.100206-community
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://db:5432/sonar
+      SONAR_JDBC_USERNAME: sonar
+      SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD:?SONAR_DB_PASSWORD is required}
+    ports:
+      - "${SONAR_PORT:-9007}:9000"
+    volumes:
+      - sonar_data:/opt/sonarqube/data
+      - sonar_extensions:/opt/sonarqube/extensions
+      - sonar_logs:/opt/sonarqube/logs
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'curl -sf http://localhost:9000/api/system/status | grep -q ''"status":"UP"''',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: sonar
+      POSTGRES_PASSWORD: ${SONAR_DB_PASSWORD:?SONAR_DB_PASSWORD is required}
+      POSTGRES_DB: sonar
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonar -d sonar"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  universal-sonar:
+    image: ${UNIVERSAL_SONAR_IMAGE:-ghcr.io/nemethzozzi/universal-sonar:latest}
+    depends_on:
+      sonarqube:
+        condition: service_healthy
+    volumes:
+      - ${PROJECT_DIR:-.}:/app:ro
+    environment:
+      AUTO_DETECT: "${AUTO_DETECT:-true}"
+      MODE: "${MODE:-auto}"
+      DRY_RUN: "${DRY_RUN:-false}"
+      PRETTIER_CHECK: "${PRETTIER_CHECK:-false}"
+      SONAR_HOST_URL: "http://sonarqube:9000"
+      SONAR_TOKEN: "${SONAR_TOKEN:?SONAR_TOKEN is required}"
+      SONAR_PROJECT_KEY: "${SONAR_PROJECT_KEY:-}"
+      SONAR_PROJECT_NAME: "${SONAR_PROJECT_NAME:-}"
+      QUALITY_GATE: "${QUALITY_GATE:-false}"
+    restart: "no"
+
+volumes:
+  sonar_data:
+  sonar_extensions:
+  sonar_logs:
+  postgres_data:

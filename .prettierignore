@@ -1,0 +1,12 @@
+.git/
+.scannerwork/
+node_modules/
+coverage/
+dist/
+build/
+tests/fixtures/
+go.mod
+go.sum
+sonar-issues.json
+sonar-issues.md
+
