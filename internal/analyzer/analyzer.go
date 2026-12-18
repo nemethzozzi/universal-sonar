@@ -15,6 +15,8 @@ var defaultExclusions = []string{
 	"**/dist/**",
 	"**/.next/**",
 	"**/.nuxt/**",
+	"**/.svelte-kit/**",
+	"**/.astro/**",
 	"**/coverage/**",
 	"**/htmlcov/**",
 	"**/__pycache__/**",
@@ -27,15 +29,17 @@ var defaultExclusions = []string{
 }
 
 var testInclusions = []string{
-	"**/*.test.js", "**/*.test.jsx", "**/*.test.ts", "**/*.test.tsx",
-	"**/*.spec.js", "**/*.spec.jsx", "**/*.spec.ts", "**/*.spec.tsx",
-	"**/tests/**", "**/__tests__/**", "**/test/**", "**/test_*.py", "**/*_test.py",
+	"**/*.test.js", "**/*.test.jsx", "**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs",
+	"**/*.spec.js", "**/*.spec.jsx", "**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.mjs",
+	"**/tests/**", "**/__tests__/**", "**/test/**",
+	"**/test_*.py", "**/*_test.py", "**/*_test.go", "**/*Test.php",
 }
 
 var ignoredSourceDirs = map[string]bool{
 	".git": true, "node_modules": true, ".venv": true, "venv": true,
 	"dist": true, "build": true, ".next": true, ".nuxt": true,
-	"vendor": true, "coverage": true, "htmlcov": true, "__pycache__": true,
+	".svelte-kit": true, ".astro": true, "vendor": true,
+	"coverage": true, "htmlcov": true, "__pycache__": true,
 	".scannerwork": true, ".angular": true, "tests": true, "__tests__": true, "test": true,
 }
 
@@ -51,11 +55,11 @@ func Analyze(rootDir string, report *model.DetectionReport) error {
 	report.Tests = tests
 	report.TestInclusions = append([]string(nil), testInclusions...)
 	report.Exclusions = buildExclusions(absRoot, report)
-	report.Coverage = detectCoverage(absRoot, report)
+	report.Coverage = detectCoverage(absRoot)
 
 	if len(report.Testing) > 0 && !report.Coverage.Detected {
 		report.Warnings = append(report.Warnings,
-			"Testing framework detected without existing coverage report (lcov.info / coverage.xml). Analysis will continue without coverage data.")
+			"Testing framework detected without existing coverage report (lcov.info / coverage.xml / clover.xml / coverage.out). Analysis will continue without coverage data.")
 	}
 	return nil
 }
@@ -63,11 +67,6 @@ func Analyze(rootDir string, report *model.DetectionReport) error {
 func discoverSourcesAndTests(absRoot string, report *model.DetectionReport) ([]string, []string) {
 	var sources []string
 	var tests []string
-
-	subAppSet := map[string]bool{}
-	for _, sa := range report.SubApps {
-		subAppSet[filepath.ToSlash(sa.Path)] = true
-	}
 
 	roots := []string{"."}
 	for _, sa := range report.SubApps {
@@ -80,8 +79,6 @@ func discoverSourcesAndTests(absRoot string, report *model.DetectionReport) ([]s
 			base = filepath.Join(absRoot, rel)
 		}
 
-		// Standard source subdirectories inside this root.
-		// Only treat `app`/`pages` as source roots for JS/TS apps (e.g. Next.js), not Django apps inside `api/`.
 		_, hasPkg := os.Stat(filepath.Join(base, "package.json"))
 		isJS := hasPkg == nil
 		candidates := []string{"src", "lib"}
@@ -97,40 +94,27 @@ func discoverSourcesAndTests(absRoot string, report *model.DetectionReport) ([]s
 			}
 		}
 
-		unmatched := findUnmatchedCodeDirs(base, rel, candidates, subAppSet)
+		unmatched := findUnmatchedCodeDirs(base, rel, candidates, report.SubApps)
 
 		if rel != "." {
-			if (len(subSources) == 0 || (!isJS && len(unmatched) > 0)) && hasCodeFiles(base) {
-				// Index the sub-app root itself so Django/Python apps (e.g. app/ alongside lib/) are covered without overlap.
+			if (len(subSources) == 0 || len(unmatched) > 0) && hasCodeFiles(base) {
+				// Index the sub-app root itself when it has multiple sibling folders (e.g. app/ + components/, cmd/ + internal/, Django).
 				sources = appendUnique(sources, rel)
 			} else {
 				sources = appendUnique(sources, subSources...)
 			}
 		} else {
-			sources = appendUnique(sources, subSources...)
-			if !isJS && len(subSources) > 0 {
+			if len(report.SubApps) == 0 && hasRootAppCodeFiles(absRoot) {
+				sources = appendUnique(sources, ".")
+			} else {
+				sources = appendUnique(sources, subSources...)
 				sources = appendUnique(sources, unmatched...)
 			}
 		}
 
-		// Standalone test folders (excluded from sonar.sources via sonar.exclusions).
 		for _, tCand := range []string{"tests", "__tests__", "test"} {
-			p := filepath.Join(base, tCand)
-			if isDir(p) {
+			if isDir(filepath.Join(base, tCand)) {
 				tests = appendUnique(tests, joinRel(rel, tCand))
-			}
-		}
-	}
-
-	// Catch top-level shared code directories (e.g., `domain/`, `shared/`) not already covering detected sub-apps.
-	if len(report.SubApps) > 0 {
-		for _, extra := range []string{"domain", "shared", "common", "packages"} {
-			if hasSubAppOrSourceUnder(report.SubApps, sources, extra) {
-				continue
-			}
-			p := filepath.Join(absRoot, extra)
-			if isDir(p) && !containsStr(sources, extra) && hasCodeFiles(p) {
-				sources = appendUnique(sources, extra)
 			}
 		}
 	}
@@ -140,7 +124,7 @@ func discoverSourcesAndTests(absRoot string, report *model.DetectionReport) ([]s
 	}
 	sources = CollapseOverlappingPaths(sources)
 
-	// Ensure colocated test files inside source roots (e.g., src/index.test.ts, api/app/test_views.py) are covered by sonar.tests.
+	// Ensure colocated test files inside source roots are covered by sonar.tests.
 	for _, src := range sources {
 		srcAbs := absRoot
 		if src != "." {
@@ -150,6 +134,7 @@ func discoverSourcesAndTests(absRoot string, report *model.DetectionReport) ([]s
 			tests = appendUnique(tests, src)
 		}
 	}
+	tests = CollapseOverlappingPaths(tests)
 
 	sort.Strings(sources)
 	sort.Strings(tests)
@@ -186,7 +171,7 @@ func CollapseOverlappingPaths(paths []string) []string {
 	return out
 }
 
-func findUnmatchedCodeDirs(base, rel string, candidates []string, subAppSet map[string]bool) []string {
+func findUnmatchedCodeDirs(base, rel string, candidates []string, subApps []model.SubAppInfo) []string {
 	entries, err := os.ReadDir(base)
 	if err != nil {
 		return nil
@@ -203,7 +188,12 @@ func findUnmatchedCodeDirs(base, rel string, candidates []string, subAppSet map[
 			continue
 		}
 		joined := joinRel(rel, name)
-		if rel == "." && (subAppSet[joined] || name == "apps" || name == "packages") {
+		if isExactSubApp(subApps, joined) {
+			continue
+		}
+		if hasSubAppAtOrUnder(subApps, joined) {
+			// Monorepo container (e.g. apps/, services/, domain/): include non-SubApp sibling code folders if any.
+			out = append(out, findUnmatchedCodeDirs(filepath.Join(base, name), joined, nil, subApps)...)
 			continue
 		}
 		if hasCodeFiles(filepath.Join(base, name)) {
@@ -214,7 +204,16 @@ func findUnmatchedCodeDirs(base, rel string, candidates []string, subAppSet map[
 	return out
 }
 
-func hasSubAppOrSourceUnder(subApps []model.SubAppInfo, sources []string, dir string) bool {
+func isExactSubApp(subApps []model.SubAppInfo, dir string) bool {
+	for _, sa := range subApps {
+		if filepath.ToSlash(sa.Path) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSubAppAtOrUnder(subApps []model.SubAppInfo, dir string) bool {
 	prefix := dir + "/"
 	for _, sa := range subApps {
 		p := filepath.ToSlash(sa.Path)
@@ -222,8 +221,34 @@ func hasSubAppOrSourceUnder(subApps []model.SubAppInfo, sources []string, dir st
 			return true
 		}
 	}
-	for _, s := range sources {
-		if s == dir || strings.HasPrefix(s, prefix) {
+	return false
+}
+
+// hasRootAppCodeFiles checks for non-config application files directly in the project root
+// (e.g., main.go, app.py, server.js, index.html) so flat projects resolve to ".".
+func hasRootAppCodeFiles(absRoot string) bool {
+	entries, err := os.ReadDir(absRoot)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(e.Name())
+		if isConfigLikeFilename(lower) || isTestFilename(lower) {
+			continue
+		}
+		if isCodeExt(filepath.Ext(lower)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isConfigLikeFilename(lower string) bool {
+	for _, marker := range []string{".config.", "rc.", "manage.py", "setup.py", "conftest.py", "gulpfile", "gruntfile"} {
+		if strings.Contains(lower, marker) {
 			return true
 		}
 	}
@@ -261,13 +286,13 @@ func hasColocatedTestFiles(srcAbs, srcRel string, existingTests []string) bool {
 
 func isTestFilename(name string) bool {
 	lower := strings.ToLower(name)
-	if strings.HasPrefix(lower, "test_") && strings.HasSuffix(lower, ".py") {
+	if (strings.HasPrefix(lower, "test_") && strings.HasSuffix(lower, ".py")) ||
+		strings.HasSuffix(lower, "_test.py") ||
+		strings.HasSuffix(lower, "_test.go") ||
+		strings.HasSuffix(name, "Test.php") {
 		return true
 	}
-	if strings.HasSuffix(lower, "_test.py") {
-		return true
-	}
-	for _, ext := range []string{".js", ".jsx", ".ts", ".tsx"} {
+	for _, ext := range []string{".js", ".jsx", ".ts", ".tsx", ".mjs"} {
 		if strings.HasSuffix(lower, ".test"+ext) || strings.HasSuffix(lower, ".spec"+ext) {
 			return true
 		}
@@ -278,11 +303,9 @@ func isTestFilename(name string) bool {
 func buildExclusions(absRoot string, report *model.DetectionReport) []string {
 	excl := append([]string(nil), defaultExclusions...)
 
-	// Only exclude build/ if it looks like generated output or is gitignored, not raw source.
 	if hasBuildArtifacts(filepath.Join(absRoot, "build")) || gitignoreContains(absRoot, "build") {
 		excl = appendUnique(excl, "**/build/**")
 	}
-
 	if hasFrameworkOrLang(report, "django") {
 		excl = appendUnique(excl, "**/migrations/**")
 	}
@@ -290,45 +313,63 @@ func buildExclusions(absRoot string, report *model.DetectionReport) []string {
 		excl = appendUnique(excl, "**/generated/**", "**/types/generated/**", "**/constants/generated/**")
 	}
 
-	// Exclude test files from main sources so SonarQube never double-indexes.
-	excl = appendUnique(excl, "**/tests/**", "**/__tests__/**", "**/test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py")
-
+	excl = appendUnique(excl, testInclusions...)
 	for _, pat := range parseGitignoreDirs(absRoot) {
 		excl = appendUnique(excl, pat)
 	}
 	return excl
 }
 
-func detectCoverage(absRoot string, report *model.DetectionReport) model.CoverageInfo {
+func detectCoverage(absRoot string) model.CoverageInfo {
 	var paths []string
 	formats := map[string]bool{}
-
-	candidates := []struct {
-		rel    string
-		format string
-	}{
-		{"coverage/lcov.info", "lcov"},
-		{"coverage.xml", "cobertura"},
-		{"reports/coverage.xml", "cobertura"},
+	skipWalk := map[string]bool{
+		".git": true, "node_modules": true, ".venv": true, "venv": true,
+		"vendor": true, "dist": true, ".next": true, ".scannerwork": true,
+		"fixtures": true, "testdata": true,
 	}
 
-	for _, sa := range report.SubApps {
-		candidates = append(candidates,
-			struct{ rel, format string }{filepath.ToSlash(filepath.Join(sa.Path, "coverage/lcov.info")), "lcov"},
-			struct{ rel, format string }{filepath.ToSlash(filepath.Join(sa.Path, "coverage.xml")), "cobertura"},
-		)
-	}
-
-	for _, c := range candidates {
-		if info, err := os.Stat(filepath.Join(absRoot, c.rel)); err == nil && !info.IsDir() {
-			paths = appendUnique(paths, c.rel)
-			formats[c.format] = true
+	_ = filepath.WalkDir(absRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
 		}
-	}
+		if d.IsDir() {
+			if path != absRoot && (skipWalk[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			rel, rErr := filepath.Rel(absRoot, path)
+			if rErr == nil && strings.Count(filepath.ToSlash(rel), "/") >= 4 {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		lower := strings.ToLower(d.Name())
+		var format string
+		switch lower {
+		case "lcov.info":
+			format = "lcov"
+		case "clover.xml":
+			format = "clover"
+		case "coverage.xml", "cobertura.xml", "cobertura-coverage.xml":
+			format = "cobertura"
+		case "coverage.out":
+			format = "go"
+		default:
+			return nil
+		}
+
+		if rel, rErr := filepath.Rel(absRoot, path); rErr == nil {
+			paths = appendUnique(paths, filepath.ToSlash(rel))
+			formats[format] = true
+		}
+		return nil
+	})
 
 	if len(paths) == 0 {
 		return model.CoverageInfo{Detected: false, Status: model.ConfidenceUnknown}
 	}
+	sort.Strings(paths)
 
 	formatList := make([]string, 0, len(formats))
 	for f := range formats {
@@ -408,20 +449,27 @@ func hasCodeFiles(dir string) bool {
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == "node_modules" || name == ".git" || name == "__pycache__" || name == "dist" || name == ".next" || name == ".venv" {
+			if ignoredSourceDirs[name] || strings.HasPrefix(name, ".") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		ext := strings.ToLower(filepath.Ext(d.Name()))
-		switch ext {
-		case ".js", ".jsx", ".ts", ".tsx", ".vue", ".py", ".css", ".scss", ".html":
+		if isCodeExt(filepath.Ext(d.Name())) {
 			found = true
 			return filepath.SkipAll
 		}
 		return nil
 	})
 	return found
+}
+
+func isCodeExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts",
+		".vue", ".svelte", ".astro", ".py", ".php", ".go", ".css", ".scss", ".html":
+		return true
+	}
+	return false
 }
 
 func hasFrameworkOrLang(report *model.DetectionReport, name string) bool {

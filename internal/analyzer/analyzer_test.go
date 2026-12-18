@@ -150,3 +150,77 @@ func TestAnalyzeColocatedTestsInSrcAndMonorepoPackages(t *testing.T) {
 		t.Fatalf("expected colocated test root 'packages/a/src' in tests %v", rep.Tests)
 	}
 }
+
+func TestAnalyzeCollapsesOverlappingTestRoots(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "api/manage.py", "")
+	writeFile(t, dir, "api/requirements.txt", "Django\npytest\n")
+	writeFile(t, dir, "api/app/views.py", "def ok(): pass\n")
+	writeFile(t, dir, "api/app/test_views.py", "def test_ok(): pass\n")
+	writeFile(t, dir, "api/tests/test_smoke.py", "def test_smoke(): pass\n")
+
+	rep, err := detector.NewDefaultEngine().Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Analyze(dir, rep); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Contains(rep.Tests, "api") || slices.Contains(rep.Tests, "api/tests") {
+		t.Fatalf("expected overlapping 'api/tests' collapsed under 'api', got %v", rep.Tests)
+	}
+}
+
+func TestAnalyzeNextJSAppRouterWithSiblingFolders(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "package.json", `{"dependencies":{"next":"^15.0.0","react":"^19.0.0"}}`)
+	writeFile(t, dir, "next.config.ts", "export default {};")
+	writeFile(t, dir, "app/page.tsx", "export default function Home() { return null; }")
+	writeFile(t, dir, "components/Button.tsx", "export const Button = () => null;")
+	writeFile(t, dir, "utils/format.ts", "export const f = () => '';")
+
+	rep, err := detector.NewDefaultEngine().Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Analyze(dir, rep); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"app", "components", "utils"} {
+		if !slices.Contains(rep.Sources, want) {
+			t.Fatalf("expected %q in sources %v", want, rep.Sources)
+		}
+	}
+}
+
+func TestAnalyzeServicesMonorepoAndMultiCoverage(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "services/web/package.json", `{"dependencies":{"svelte":"^5.0.0"}}`)
+	writeFile(t, dir, "services/web/src/App.svelte", "<script>let x = 1;</script>")
+	writeFile(t, dir, "services/web/reports/lcov.info", "SF:src/App.svelte\nend_of_record\n")
+	writeFile(t, dir, "services/php/composer.json", `{"require":{"laravel/framework":"^11.0"}}`)
+	writeFile(t, dir, "services/php/app/Http/Controller.php", "<?php class C {}")
+	writeFile(t, dir, "services/php/build/clover.xml", "<coverage/>")
+	writeFile(t, dir, "services/go/go.mod", "module example.com/svc\n")
+	writeFile(t, dir, "services/go/main.go", "package main\nfunc main() {}\n")
+	writeFile(t, dir, "services/go/coverage.out", "mode: set\n")
+
+	rep, err := detector.NewDefaultEngine().Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Analyze(dir, rep); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"services/go", "services/php", "services/web/src"} {
+		if !slices.Contains(rep.Sources, want) {
+			t.Fatalf("expected %q in sources %v", want, rep.Sources)
+		}
+	}
+	if !rep.Coverage.Detected || len(rep.Coverage.Paths) != 3 {
+		t.Fatalf("expected 3 coverage files (lcov, clover, go), got %+v", rep.Coverage)
+	}
+}

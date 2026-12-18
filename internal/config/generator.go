@@ -39,6 +39,12 @@ func RenderProperties(cfg *model.ResolvedConfig) string {
 	if len(cfg.PythonCoveragePaths) > 0 {
 		fmt.Fprintf(&b, "sonar.python.coverage.reportPaths=%s\n", strings.Join(cfg.PythonCoveragePaths, ","))
 	}
+	if len(cfg.PHPCoveragePaths) > 0 {
+		fmt.Fprintf(&b, "sonar.php.coverage.reportPaths=%s\n", strings.Join(cfg.PHPCoveragePaths, ","))
+	}
+	if len(cfg.GoCoveragePaths) > 0 {
+		fmt.Fprintf(&b, "sonar.go.coverage.reportPaths=%s\n", strings.Join(cfg.GoCoveragePaths, ","))
+	}
 	fmt.Fprintf(&b, "sonar.sourceEncoding=%s\n", cfg.SourceEncoding)
 
 	keys := make([]string, 0, len(cfg.ExtraProperties))

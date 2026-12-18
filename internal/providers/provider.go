@@ -38,6 +38,8 @@ func DefaultProviders() []Provider {
 		ReactProvider{},
 		VueProvider{},
 		AngularProvider{},
+		PHPProvider{},
+		GoProvider{},
 		JavaScriptProvider{},
 		PythonProvider{},
 	}

@@ -119,3 +119,94 @@ func TestMultiStackDjangoAndReactDetection(t *testing.T) {
 		t.Fatalf("expected react detected")
 	}
 }
+
+func TestNestedServicesMonorepoAndLaravelGo(t *testing.T) {
+	dir := t.TempDir()
+	writeFixtureFile(t, dir, "services/auth/package.json", `{"dependencies":{"express":"^4.19.0"}}`)
+	writeFixtureFile(t, dir, "services/billing/composer.json", `{"require":{"laravel/framework":"^11.0"},"require-dev":{"phpunit/phpunit":"^11.0"}}`)
+	writeFixtureFile(t, dir, "services/billing/artisan", "#!/usr/bin/env php")
+	writeFixtureFile(t, dir, "apps/worker/go.mod", "module example.com/worker\n")
+	writeFixtureFile(t, dir, "apps/worker/main_test.go", "package main\n")
+
+	rep, err := NewDefaultEngine().Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Structure != "Multi-Stack" {
+		t.Fatalf("expected Multi-Stack, got %s", rep.Structure)
+	}
+	for _, fw := range []string{"express", "laravel"} {
+		if _, ok := hasFinding(rep.Frameworks, fw); !ok {
+			t.Fatalf("expected %s detected, got %+v", fw, rep.Frameworks)
+		}
+	}
+	for _, lang := range []string{"javascript", "php", "go"} {
+		if _, ok := hasFinding(rep.Languages, lang); !ok {
+			t.Fatalf("expected %s detected, got %+v", lang, rep.Languages)
+		}
+	}
+	if _, ok := hasFinding(rep.Testing, "go-test"); !ok {
+		t.Fatalf("expected go-test detected")
+	}
+}
+
+func TestStaticWebFallbackDetection(t *testing.T) {
+	dir := t.TempDir()
+	writeFixtureFile(t, dir, "index.html", "<html></html>")
+	writeFixtureFile(t, dir, "js/app.js", "console.log(1);")
+
+	rep, err := NewDefaultEngine().Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := hasFinding(rep.Languages, "javascript"); !ok || f.Confidence != model.ConfidencePossible {
+		t.Fatalf("expected Possible javascript for static site, got %+v", rep.Languages)
+	}
+}
+
+func TestPythonWebFrameworksDetection(t *testing.T) {
+	dir := t.TempDir()
+	writeFixtureFile(t, dir, "fastapi-app/pyproject.toml", "[project]\ndependencies = [\"fastapi>=0.110\", \"pytest\"]\n")
+	writeFixtureFile(t, dir, "flask-app/requirements.txt", "Flask==3.0.0\n")
+	writeFixtureFile(t, dir, "async-app/requirements.txt", "litestar==2.0\ntornado==6.4\naiohttp==3.9\nsanic==24.6\n")
+	writeFixtureFile(t, dir, "custom-app/requirements.txt", "myfastapi-helper==1.0\n")
+
+	rep, err := NewDefaultEngine().Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fw := range []string{"fastapi", "flask", "litestar", "tornado", "aiohttp", "sanic"} {
+		if _, ok := hasFinding(rep.Frameworks, fw); !ok {
+			t.Fatalf("expected Python framework %q detected, got %+v", fw, rep.Frameworks)
+		}
+	}
+	for _, f := range rep.Frameworks {
+		if f.SubApp == "custom-app" && f.Name == "fastapi" {
+			t.Fatalf("did not expect substring false positive for myfastapi-helper: %+v", f)
+		}
+	}
+}
+
+func TestJavaScriptFrameworksDetection(t *testing.T) {
+	dir := t.TempDir()
+	writeFixtureFile(t, dir, "api/package.json", `{"dependencies":{"@nestjs/core":"^10.0.0","fastify":"^4.0.0","hono":"^4.0.0","koa":"^2.15.0","elysia":"^1.0.0","@adonisjs/core":"^6.0.0"}}`)
+	writeFixtureFile(t, dir, "api/nest-cli.json", `{}`)
+	writeFixtureFile(t, dir, "web/package.json", `{"dependencies":{"@sveltejs/kit":"^2.0.0","svelte":"^5.0.0","astro":"^4.0.0","@remix-run/react":"^2.0.0","solid-js":"^1.8.0"}}`)
+	writeFixtureFile(t, dir, "web/astro.config.mjs", `export default {};`)
+
+	rep, err := NewDefaultEngine().Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fw := range []string{"nestjs", "fastify", "hono", "koa", "elysia", "adonisjs", "sveltekit", "svelte", "astro", "remix", "solid"} {
+		if _, ok := hasFinding(rep.Frameworks, fw); !ok {
+			t.Fatalf("expected JS framework %q detected, got %+v", fw, rep.Frameworks)
+		}
+	}
+	if f, ok := hasFinding(rep.Frameworks, "nestjs"); !ok || f.Confidence != model.ConfidenceConfirmed {
+		t.Fatalf("expected confirmed nestjs, got %+v", f)
+	}
+	if f, ok := hasFinding(rep.Frameworks, "astro"); !ok || f.Confidence != model.ConfidenceConfirmed {
+		t.Fatalf("expected confirmed astro, got %+v", f)
+	}
+}

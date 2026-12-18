@@ -2,6 +2,8 @@ package providers
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/nemethzozzi/universal-sonar/internal/model"
@@ -16,6 +18,16 @@ func (JavaScriptProvider) Detect(dir, subApp string) (*ProviderMatch, error) {
 	pkg, hasPkg := readPackageJSON(dir)
 	_, hasTSConfig := fileExists(dir, "tsconfig.json")
 	if !hasPkg && !hasTSConfig {
+		if subApp == "." && hasStaticWebFiles(dir) {
+			return &ProviderMatch{
+				ProviderName: "javascript",
+				Priority:     40,
+				Languages: []model.Finding{{
+					Name: "javascript", Category: "language", Confidence: model.ConfidencePossible,
+					Evidence: []string{"static-web-files"}, SubApp: subApp,
+				}},
+			}, nil
+		}
 		return nil, nil
 	}
 
@@ -45,9 +57,59 @@ func (JavaScriptProvider) Detect(dir, subApp string) (*ProviderMatch, error) {
 		})
 	}
 
+	detectJSFrameworks(dir, subApp, pkg, m)
 	detectPackageManagers(dir, subApp, m)
 	detectJSTesting(dir, subApp, pkg, m)
 	return m, nil
+}
+
+func detectJSFrameworks(dir, subApp string, pkg *PackageJSON, m *ProviderMatch) {
+	specs := []struct {
+		name string
+		deps []string
+		cfgs []string
+	}{
+		{"nestjs", []string{"@nestjs/core"}, []string{"nest-cli.json"}},
+		{"sveltekit", []string{"@sveltejs/kit"}, nil},
+		{"svelte", []string{"svelte"}, []string{"svelte.config.js", "svelte.config.ts"}},
+		{"astro", []string{"astro"}, []string{"astro.config.mjs", "astro.config.ts", "astro.config.js"}},
+		{"remix", []string{"@remix-run/react", "@remix-run/node"}, []string{"remix.config.js", "remix.config.ts"}},
+		{"solid", []string{"solid-js"}, nil},
+		{"adonisjs", []string{"@adonisjs/core"}, []string{"adonisrc.ts", ".adonisrc.json"}},
+		{"express", []string{"express"}, nil},
+		{"fastify", []string{"fastify"}, nil},
+		{"hono", []string{"hono"}, nil},
+		{"koa", []string{"koa"}, nil},
+		{"elysia", []string{"elysia"}, nil},
+	}
+
+	for _, sp := range specs {
+		matchedDep := ""
+		for _, dep := range sp.deps {
+			if pkg.HasDep(dep) {
+				matchedDep = dep
+				break
+			}
+		}
+		cfg, hasCfg := fileExists(dir, sp.cfgs...)
+		if matchedDep == "" && !hasCfg {
+			continue
+		}
+		var ev []string
+		if matchedDep != "" {
+			ev = append(ev, "package.json:"+matchedDep)
+		}
+		if hasCfg {
+			ev = append(ev, cfg)
+		}
+		conf := model.ConfidenceHigh
+		if matchedDep != "" && hasCfg {
+			conf = model.ConfidenceConfirmed
+		}
+		m.Frameworks = append(m.Frameworks, model.Finding{
+			Name: sp.name, Category: "framework", Confidence: conf, Evidence: ev, SubApp: subApp,
+		})
+	}
 }
 
 func detectPackageManagers(dir, subApp string, m *ProviderMatch) {
@@ -97,37 +159,49 @@ func detectPackageManagers(dir, subApp string, m *ProviderMatch) {
 }
 
 func detectJSTesting(dir, subApp string, pkg *PackageJSON, m *ProviderMatch) {
-	if pkg.HasDep("vitest") {
-		ev := []string{"package.json:vitest"}
-		if cfg, ok := fileExists(dir, "vitest.config.ts", "vitest.config.js", "vitest.config.mts"); ok {
+	runners := []struct {
+		name string
+		dep  string
+		cfgs []string
+	}{
+		{"vitest", "vitest", []string{"vitest.config.ts", "vitest.config.js", "vitest.config.mts"}},
+		{"jest", "jest", []string{"jest.config.ts", "jest.config.js", "jest.config.mjs"}},
+		{"karma", "karma", []string{"karma.conf.js"}},
+		{"playwright", "@playwright/test", []string{"playwright.config.ts", "playwright.config.js"}},
+		{"cypress", "cypress", []string{"cypress.config.ts", "cypress.config.js"}},
+		{"mocha", "mocha", nil},
+	}
+
+	for _, r := range runners {
+		if !pkg.HasDep(r.dep) {
+			continue
+		}
+		ev := []string{"package.json:" + r.dep}
+		if cfg, ok := fileExists(dir, r.cfgs...); ok {
 			ev = append(ev, cfg)
 		}
 		m.Testing = append(m.Testing, model.Finding{
-			Name: "vitest", Category: "testing", Confidence: model.ConfidenceHigh, Evidence: ev, SubApp: subApp,
+			Name: r.name, Category: "testing", Confidence: model.ConfidenceHigh, Evidence: ev, SubApp: subApp,
 		})
 	}
-	if pkg.HasDep("jest") {
-		ev := []string{"package.json:jest"}
-		if cfg, ok := fileExists(dir, "jest.config.ts", "jest.config.js", "jest.config.mjs"); ok {
-			ev = append(ev, cfg)
+}
+
+func hasStaticWebFiles(dir string) bool {
+	if _, ok := fileExists(dir, "index.html"); ok {
+		return true
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
 		}
-		m.Testing = append(m.Testing, model.Finding{
-			Name: "jest", Category: "testing", Confidence: model.ConfidenceHigh, Evidence: ev, SubApp: subApp,
-		})
-	}
-	if pkg.HasDep("karma") {
-		ev := []string{"package.json:karma"}
-		if cfg, ok := fileExists(dir, "karma.conf.js"); ok {
-			ev = append(ev, cfg)
+		switch strings.ToLower(filepath.Ext(e.Name())) {
+		case ".js", ".mjs", ".html":
+			return true
 		}
-		m.Testing = append(m.Testing, model.Finding{
-			Name: "karma", Category: "testing", Confidence: model.ConfidenceHigh, Evidence: ev, SubApp: subApp,
-		})
 	}
-	if pkg.HasDep("@playwright/test") {
-		m.Testing = append(m.Testing, model.Finding{
-			Name: "playwright", Category: "testing", Confidence: model.ConfidenceHigh,
-			Evidence: []string{"package.json:@playwright/test"}, SubApp: subApp,
-		})
-	}
+	return false
 }

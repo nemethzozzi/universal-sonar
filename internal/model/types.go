@@ -105,6 +105,8 @@ type ResolvedConfig struct {
 	TestInclusions      []string          `yaml:"test_inclusions,omitempty"`
 	LCOVPaths           []string          `yaml:"lcov_paths,omitempty"`
 	PythonCoveragePaths []string          `yaml:"python_coverage_paths,omitempty"`
+	PHPCoveragePaths    []string          `yaml:"php_coverage_paths,omitempty"`
+	GoCoveragePaths     []string          `yaml:"go_coverage_paths,omitempty"`
 	PythonVersion       string            `yaml:"python_version,omitempty"`
 	SourceEncoding      string            `yaml:"source_encoding"`
 	ExistingProperties  string            `yaml:"existing_properties,omitempty"`

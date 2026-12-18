@@ -49,12 +49,22 @@ func (PythonProvider) Detect(dir, subApp string) (*ProviderMatch, error) {
 		}},
 	}
 
-	if _, hasPytestIni := fileExists(dir, "pytest.ini", "conftest.py"); hasPytestIni || strings.Contains(combinedText.String(), "pytest") {
+	combined := combinedText.String()
+	for _, fw := range []string{"fastapi", "flask", "litestar", "tornado", "aiohttp", "sanic"} {
+		if hasPythonDep(combined, fw) {
+			m.Frameworks = append(m.Frameworks, model.Finding{
+				Name: fw, Category: "framework", Confidence: model.ConfidenceHigh,
+				Evidence: []string{"dependency:" + fw}, SubApp: subApp,
+			})
+		}
+	}
+
+	if _, hasPytestIni := fileExists(dir, "pytest.ini", "conftest.py"); hasPytestIni || strings.Contains(combined, "pytest") {
 		tev := []string{}
 		if f, ok := fileExists(dir, "pytest.ini", "conftest.py"); ok {
 			tev = append(tev, f)
 		}
-		if strings.Contains(combinedText.String(), "pytest") {
+		if strings.Contains(combined, "pytest") {
 			tev = append(tev, "dependency:pytest")
 		}
 		m.Testing = append(m.Testing, model.Finding{
@@ -63,6 +73,11 @@ func (PythonProvider) Detect(dir, subApp string) (*ProviderMatch, error) {
 	}
 
 	return m, nil
+}
+
+func hasPythonDep(combinedLower, pkg string) bool {
+	re := regexp.MustCompile(`(?m)(?:^|[^a-z0-9_-])` + regexp.QuoteMeta(pkg) + `(?:$|[^a-z0-9_-])`)
+	return re.MatchString(combinedLower)
 }
 
 func detectPythonVersion(dir string) string {

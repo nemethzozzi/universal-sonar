@@ -63,10 +63,15 @@ func Resolve(rootDir string, report *model.DetectionReport, opts Options) (*mode
 		resolved.TestInclusions = append([]string(nil), report.TestInclusions...)
 		resolved.PythonVersion = report.PythonVersion
 		for _, p := range report.Coverage.Paths {
-			if strings.HasSuffix(p, ".info") {
+			switch {
+			case strings.HasSuffix(p, ".info"):
 				resolved.LCOVPaths = append(resolved.LCOVPaths, p)
-			} else if strings.HasSuffix(p, ".xml") {
+			case strings.HasSuffix(p, "clover.xml"):
+				resolved.PHPCoveragePaths = append(resolved.PHPCoveragePaths, p)
+			case strings.HasSuffix(p, ".xml"):
 				resolved.PythonCoveragePaths = append(resolved.PythonCoveragePaths, p)
+			case strings.HasSuffix(p, ".out"):
+				resolved.GoCoveragePaths = append(resolved.GoCoveragePaths, p)
 			}
 		}
 	}

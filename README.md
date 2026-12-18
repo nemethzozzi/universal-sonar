@@ -4,12 +4,13 @@ Zero-Configuration SonarQube Analysis for Web Projects.
 
 Universal Sonar wraps the official `sonar-scanner` CLI with a deterministic Go detection and configuration engine packaged as a lightweight Docker image. Mount any supported repository read-only (`/app:ro`) and run an analysis without manually maintaining `sonar-project.properties`.
 
-## Supported MVP Technologies
+## Supported Technologies
 
-- **Languages & Package Managers:** JavaScript, TypeScript, Python (`npm`, `pnpm`, `yarn`, `bun`)
-- **Frameworks:** React, Next.js, Vue / Nuxt, Angular, Django
-- **Multi-stack Repositories:** Automatically detects root and sub-applications (e.g., `frontend/` + `api/`) into a unified SonarQube configuration
-- **Coverage & Tests (read-only):** Vitest, Jest, Karma, Playwright, Pytest; attaches existing `lcov.info` and `coverage.xml` reports without executing untrusted project code
+- **Languages & Package Managers:** JavaScript, TypeScript (`npm`, `pnpm`, `yarn`, `bun`), Python, PHP (`composer`), Go
+- **Frontend & Full-stack Frameworks:** React, Next.js, Vue / Nuxt, Angular, Svelte / SvelteKit, Astro, Remix, Solid
+- **Backend Frameworks:** Django, FastAPI, Flask, Litestar, Tornado, aiohttp, Sanic, NestJS, AdonisJS, Express, Fastify, Hono, Koa, Elysia, Laravel, Symfony
+- **Multi-stack Repositories:** Automatically detects root and sub-applications (up to depth 3, e.g., `frontend/` + `api/`, `services/*`, `apps/*`) into a unified SonarQube configuration
+- **Coverage & Tests (read-only):** Vitest, Jest, Karma, Playwright, Cypress, Mocha, Pytest, PHPUnit, Go test; attaches existing `lcov.info`, `coverage.xml`, `clover.xml`, and `coverage.out` reports without executing untrusted project code
 
 ## Quick Start
 

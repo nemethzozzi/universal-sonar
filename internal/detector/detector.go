@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/nemethzozzi/universal-sonar/internal/model"
 	"github.com/nemethzozzi/universal-sonar/internal/providers"
@@ -12,8 +13,10 @@ import (
 var ignoredScanDirs = map[string]bool{
 	".git": true, "node_modules": true, ".venv": true, "venv": true,
 	"dist": true, "build": true, ".next": true, ".nuxt": true,
-	"vendor": true, "coverage": true, "htmlcov": true, "__pycache__": true,
+	".svelte-kit": true, ".astro": true, "vendor": true,
+	"coverage": true, "htmlcov": true, "__pycache__": true,
 	".scannerwork": true, ".angular": true,
+	"tests": true, "__tests__": true, "test": true,
 }
 
 // Engine runs registered providers across the project root and sub-applications.
@@ -21,12 +24,12 @@ type Engine struct {
 	Providers []providers.Provider
 }
 
-// NewDefaultEngine creates an Engine with all built-in MVP providers.
+// NewDefaultEngine creates an Engine with all built-in providers.
 func NewDefaultEngine() *Engine {
 	return &Engine{Providers: providers.DefaultProviders()}
 }
 
-// Detect scans rootDir and its sub-app directories, returning a unified DetectionReport.
+// Detect scans rootDir and nested sub-app directories (up to depth 3), returning a unified DetectionReport.
 func (e *Engine) Detect(rootDir string) (*model.DetectionReport, error) {
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
@@ -39,7 +42,7 @@ func (e *Engine) Detect(rootDir string) (*model.DetectionReport, error) {
 		Structure: "Standard",
 	}
 
-	targets := discoverTargets(absRoot)
+	targets := discoverTargets(absRoot, 3)
 	for _, target := range targets {
 		matches, err := e.runProviders(target.absPath, target.relPath)
 		if err != nil {
@@ -59,7 +62,7 @@ func (e *Engine) Detect(rootDir string) (*model.DetectionReport, error) {
 			if m.HasConflicts {
 				report.HasConflicts = true
 			}
-			if m.PythonVersion != "" && report.PythonVersion == "" {
+			if m.PythonVersion != "" && m.PythonVersion > report.PythonVersion {
 				report.PythonVersion = m.PythonVersion
 			}
 			for _, f := range m.Languages {
@@ -90,39 +93,43 @@ type scanTarget struct {
 	relPath string
 }
 
-func discoverTargets(absRoot string) []scanTarget {
-	targets := []scanTarget{{absPath: absRoot, relPath: "."}}
+func discoverTargets(absRoot string, maxDepth int) []scanTarget {
+	var targets []scanTarget
 
-	entries, err := os.ReadDir(absRoot)
-	if err != nil {
-		return targets
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-
-	for _, entry := range entries {
-		if !entry.IsDir() || ignoredScanDirs[entry.Name()] || entry.Name()[0] == '.' {
-			continue
+	_ = filepath.WalkDir(absRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
 		}
-		subPath := filepath.Join(absRoot, entry.Name())
-		targets = append(targets, scanTarget{absPath: subPath, relPath: entry.Name()})
-
-		// One extra level for common monorepo containers (`apps/`, `packages/`).
-		if entry.Name() == "apps" || entry.Name() == "packages" {
-			nested, err := os.ReadDir(subPath)
-			if err != nil {
-				continue
-			}
-			for _, n := range nested {
-				if !n.IsDir() || ignoredScanDirs[n.Name()] || n.Name()[0] == '.' {
-					continue
-				}
-				targets = append(targets, scanTarget{
-					absPath: filepath.Join(subPath, n.Name()),
-					relPath: filepath.Join(entry.Name(), n.Name()),
-				})
-			}
+		if path == absRoot {
+			targets = append(targets, scanTarget{absPath: absRoot, relPath: "."})
+			return nil
 		}
-	}
+		name := d.Name()
+		if ignoredScanDirs[name] || strings.HasPrefix(name, ".") {
+			return filepath.SkipDir
+		}
+		rel, rErr := filepath.Rel(absRoot, path)
+		if rErr != nil {
+			return filepath.SkipDir
+		}
+		rel = filepath.ToSlash(rel)
+		depth := strings.Count(rel, "/") + 1
+		targets = append(targets, scanTarget{absPath: path, relPath: rel})
+		if depth >= maxDepth {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].relPath == "." {
+			return true
+		}
+		if targets[j].relPath == "." {
+			return false
+		}
+		return targets[i].relPath < targets[j].relPath
+	})
 	return targets
 }
 
