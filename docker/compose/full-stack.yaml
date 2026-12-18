@@ -47,14 +47,14 @@ services:
       sonarqube:
         condition: service_healthy
     volumes:
-      - ${PROJECT_DIR:-.}:/app:ro
+      - ${PROJECT_DIR:-../..}:/app:ro
     environment:
       AUTO_DETECT: "${AUTO_DETECT:-true}"
       MODE: "${MODE:-auto}"
       DRY_RUN: "${DRY_RUN:-false}"
       PRETTIER_CHECK: "${PRETTIER_CHECK:-false}"
       SONAR_HOST_URL: "http://sonarqube:9000"
-      SONAR_TOKEN: "${SONAR_TOKEN:?SONAR_TOKEN is required}"
+      SONAR_TOKEN: "${SONAR_TOKEN:-}"
       SONAR_PROJECT_KEY: "${SONAR_PROJECT_KEY:-}"
       SONAR_PROJECT_NAME: "${SONAR_PROJECT_NAME:-}"
       QUALITY_GATE: "${QUALITY_GATE:-false}"

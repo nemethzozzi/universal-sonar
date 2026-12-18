@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,5 +84,65 @@ func TestValidateGuidedConflictAndDryRun(t *testing.T) {
 	}
 	if err := Validate(cfg, rep, false); err == nil || !strings.Contains(err.Error(), "SONAR_HOST_URL") {
 		t.Fatalf("expected missing SONAR_HOST_URL error, got %v", err)
+	}
+}
+
+func TestWriteArtifactsPermissionsAndTokenExclusion(t *testing.T) {
+	workDir := filepath.Join(t.TempDir(), "out")
+	cfg := &model.ResolvedConfig{
+		ProjectKey:     "demo",
+		ProjectName:    "Demo",
+		HostURL:        "http://localhost:9007",
+		Token:          "super-secret-token",
+		Mode:           model.ModeAuto,
+		Sources:        []string{"packages", "packages/a/src"},
+		SourceEncoding: "UTF-8",
+	}
+	resolved, err := Resolve(t.TempDir(), nil, Options{
+		ProjectKey: "demo",
+		Sources:    "packages,packages/a/src",
+		Mode:       model.ModeAuto,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved.Sources) != 1 || resolved.Sources[0] != "packages" {
+		t.Fatalf("expected overlapping sources collapsed to [packages], got %v", resolved.Sources)
+	}
+
+	rawJSON, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawJSON), "super-secret-token") {
+		t.Fatalf("token leaked into JSON serialization")
+	}
+
+	if _, err := WriteArtifacts(workDir, nil, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	dirInfo, err := os.Stat(workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("expected workDir mode 0700, got %o", dirInfo.Mode().Perm())
+	}
+
+	yamlPath := filepath.Join(workDir, "resolved-config.yaml")
+	yamlInfo, err := os.Stat(yamlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if yamlInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("expected resolved-config.yaml mode 0600, got %o", yamlInfo.Mode().Perm())
+	}
+	rawYAML, err := os.ReadFile(yamlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawYAML), "super-secret-token") {
+		t.Fatalf("token leaked into YAML serialization")
 	}
 }

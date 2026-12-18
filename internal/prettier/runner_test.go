@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,15 +28,26 @@ func TestResolveIgnorePathUsesRepoIgnoreFirst(t *testing.T) {
 	}
 }
 
-func TestResolveIgnorePathFallsBackToWorkDir(t *testing.T) {
+func TestResolveIgnorePathFallsBackToAbsoluteWorkDir(t *testing.T) {
 	repoDir := t.TempDir()
-	workDir := t.TempDir()
-
-	got, err := resolveIgnorePath(repoDir, workDir)
+	base := t.TempDir()
+	origWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(workDir, ".prettierignore")
+	if err := os.Chdir(base); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	got, err := resolveIgnorePath(repoDir, "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(got) {
+		t.Fatalf("expected absolute ignore path, got %q", got)
+	}
+	want := filepath.Join(base, "out", ".prettierignore")
 	if got != want {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
@@ -48,7 +60,7 @@ func TestResolveIgnorePathFallsBackToWorkDir(t *testing.T) {
 	}
 }
 
-func TestRunCheckAndWriteWithFakePrettier(t *testing.T) {
+func TestRunCheckPreservesGitignoreAndTargets(t *testing.T) {
 	binDir := t.TempDir()
 	argsFile := filepath.Join(binDir, "args.txt")
 	script := filepath.Join(binDir, "prettier")
@@ -59,6 +71,10 @@ func TestRunCheckAndWriteWithFakePrettier(t *testing.T) {
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 
 	repoDir := t.TempDir()
+	gitIgnore := filepath.Join(repoDir, ".gitignore")
+	if err := os.WriteFile(gitIgnore, []byte("ignored_dir/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	workDir := t.TempDir()
 	var stdout, stderr bytes.Buffer
 
@@ -77,11 +93,16 @@ func TestRunCheckAndWriteWithFakePrettier(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Fields(string(recorded))
-	if len(lines) < 5 || lines[0] != "--check" || lines[1] != "--no-error-on-unmatched-pattern" {
+	if len(lines) < 8 || lines[0] != "--check" || lines[1] != "--ignore-unknown" || lines[2] != "--no-error-on-unmatched-pattern" {
 		t.Fatalf("unexpected prettier args: %v", lines)
+	}
+	if !slices.Contains(lines, gitIgnore) {
+		t.Fatalf("expected .gitignore (%s) in prettier --ignore-path args: %v", gitIgnore, lines)
+	}
+	if !slices.Contains(lines, filepath.Join(workDir, ".prettierignore")) {
+		t.Fatalf("expected fallback .prettierignore in prettier args: %v", lines)
 	}
 	if lines[len(lines)-1] != "src/index.ts" {
 		t.Fatalf("expected target src/index.ts, got %v", lines)
 	}
 }
-

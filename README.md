@@ -106,7 +106,7 @@ repos:
       - id: universal-sonar-detect
 ```
 
-For this repository's own development checks (`pre-commit`, `prettier`, `gofmt`, `go vet`, `go test`), see `.pre-commit-config.yaml`.
+For this repository's own development checks (`pre-commit`, `prettier`, `gofmt`, `go vet`, `go test`), run `make install-hooks` (installs `.git/hooks/pre-commit`) or use `.pre-commit-config.yaml`.
 
 ## Running Tests
 

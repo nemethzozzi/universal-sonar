@@ -2,7 +2,7 @@ services:
   universal-sonar:
     image: ${UNIVERSAL_SONAR_IMAGE:-ghcr.io/nemethzozzi/universal-sonar:latest}
     volumes:
-      - ${PROJECT_DIR:-.}:/app:ro
+      - ${PROJECT_DIR:-../..}:/app:ro
     environment:
       AUTO_DETECT: "${AUTO_DETECT:-true}"
       MODE: "${MODE:-auto}"

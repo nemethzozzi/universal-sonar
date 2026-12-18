@@ -48,7 +48,7 @@ func Run(ctx context.Context, rootDir string, opts Options) error {
 		return err
 	}
 
-	ignorePath, err := resolveIgnorePath(absRoot, opts.WorkDir)
+	ignorePaths, err := resolveIgnorePaths(absRoot, opts.WorkDir)
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,10 @@ func Run(ctx context.Context, rootDir string, opts Options) error {
 	}
 
 	args := append([]string{}, baseArgs...)
-	args = append(args, modeFlag, "--no-error-on-unmatched-pattern", "--ignore-path", ignorePath)
+	args = append(args, modeFlag, "--ignore-unknown", "--no-error-on-unmatched-pattern")
+	for _, p := range ignorePaths {
+		args = append(args, "--ignore-path", p)
+	}
 	if len(opts.Targets) > 0 {
 		args = append(args, opts.Targets...)
 	} else {
@@ -95,6 +98,22 @@ func resolvePrettierCommand() (string, []string, error) {
 	return "", nil, fmt.Errorf("prettier binary not found in PATH (install prettier or run inside the universal-sonar Docker image)")
 }
 
+// resolveIgnorePaths returns ignore paths in order, preserving .gitignore when present.
+func resolveIgnorePaths(absRoot, workDir string) ([]string, error) {
+	var paths []string
+	gitIgnore := filepath.Join(absRoot, ".gitignore")
+	if info, err := os.Stat(gitIgnore); err == nil && !info.IsDir() {
+		paths = append(paths, gitIgnore)
+	}
+
+	prettierIgnore, err := resolveIgnorePath(absRoot, workDir)
+	if err != nil {
+		return nil, err
+	}
+	paths = append(paths, prettierIgnore)
+	return paths, nil
+}
+
 func resolveIgnorePath(absRoot, workDir string) (string, error) {
 	repoIgnore := filepath.Join(absRoot, ".prettierignore")
 	if info, err := os.Stat(repoIgnore); err == nil && !info.IsDir() {
@@ -104,13 +123,16 @@ func resolveIgnorePath(absRoot, workDir string) (string, error) {
 	if workDir == "" {
 		workDir = os.TempDir()
 	}
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
+	absWorkDir, err := filepath.Abs(workDir)
+	if err != nil {
 		return "", err
 	}
-	fallback := filepath.Join(workDir, ".prettierignore")
+	if err := os.MkdirAll(absWorkDir, 0o700); err != nil {
+		return "", err
+	}
+	fallback := filepath.Join(absWorkDir, ".prettierignore")
 	if err := os.WriteFile(fallback, []byte(defaultIgnoreContent), 0o644); err != nil {
 		return "", err
 	}
 	return fallback, nil
 }
-

@@ -1,7 +1,7 @@
 IMAGE ?= universal-sonar:latest
 PROJECT_DIR ?= $(PWD)
 
-.PHONY: test build dry-run detect format format-write prettier-check prettier-write lint up-full down-full
+.PHONY: test build dry-run detect format format-write prettier-check prettier-write lint install-hooks up-full down-full
 
 test:
 	docker build --target test -t universal-sonar:test .
@@ -28,6 +28,10 @@ prettier-write:
 	npx --yes prettier@3 --write .
 
 lint: prettier-check test
+
+install-hooks:
+	chmod +x scripts/pre-commit.sh
+	ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit
 
 up-full:
 	docker compose -f docker/compose/full-stack.yaml up -d sonarqube

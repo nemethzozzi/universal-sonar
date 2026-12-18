@@ -54,7 +54,7 @@ func RenderProperties(cfg *model.ResolvedConfig) string {
 
 // WriteArtifacts writes detection-report.json, resolved-config.yaml, and sonar-project.properties to workDir.
 func WriteArtifacts(workDir string, report *model.DetectionReport, cfg *model.ResolvedConfig) (string, error) {
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return "", err
 	}
 
@@ -72,7 +72,7 @@ func WriteArtifacts(workDir string, report *model.DetectionReport, cfg *model.Re
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(workDir, "resolved-config.yaml"), yamlBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workDir, "resolved-config.yaml"), yamlBytes, 0o600); err != nil {
 		return "", err
 	}
 

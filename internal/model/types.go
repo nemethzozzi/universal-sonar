@@ -94,8 +94,8 @@ type SonarOverride struct {
 type ResolvedConfig struct {
 	ProjectKey          string            `yaml:"project_key"`
 	ProjectName         string            `yaml:"project_name"`
-	HostURL             string            `yaml:"-"`
-	Token               string            `yaml:"-"`
+	HostURL             string            `json:"-" yaml:"-"`
+	Token               string            `json:"-" yaml:"-"`
 	Mode                Mode              `yaml:"mode"`
 	AutoDetect          bool              `yaml:"auto_detect"`
 	FrameworkOverride   string            `yaml:"framework_override,omitempty"`

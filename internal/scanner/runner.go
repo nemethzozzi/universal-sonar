@@ -15,14 +15,27 @@ import (
 // RunScanner executes the SonarScanner CLI against projectDir using propsPath and a writable workDir.
 // Credentials are passed via process environment, never via command arguments or property files.
 func RunScanner(ctx context.Context, projectDir, propsPath, workDir string, cfg *model.ResolvedConfig, debug bool) (ceTaskID string, err error) {
-	scannerWorkDir := filepath.Join(workDir, ".scannerwork")
-	if err := os.MkdirAll(scannerWorkDir, 0o755); err != nil {
+	absProjectDir, err := filepath.Abs(projectDir)
+	if err != nil {
+		return "", err
+	}
+	absPropsPath, err := filepath.Abs(propsPath)
+	if err != nil {
+		return "", err
+	}
+	absWorkDir, err := filepath.Abs(workDir)
+	if err != nil {
+		return "", err
+	}
+
+	scannerWorkDir := filepath.Join(absWorkDir, ".scannerwork")
+	if err := os.MkdirAll(scannerWorkDir, 0o700); err != nil {
 		return "", err
 	}
 
 	args := []string{
-		"-Dproject.settings=" + propsPath,
-		"-Dsonar.projectBaseDir=" + projectDir,
+		"-Dproject.settings=" + absPropsPath,
+		"-Dsonar.projectBaseDir=" + absProjectDir,
 		"-Dsonar.working.directory=" + scannerWorkDir,
 	}
 	if debug {
@@ -30,7 +43,7 @@ func RunScanner(ctx context.Context, projectDir, propsPath, workDir string, cfg 
 	}
 
 	cmd := exec.CommandContext(ctx, "sonar-scanner", args...)
-	cmd.Dir = projectDir
+	cmd.Dir = absProjectDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Env = append(os.Environ(),

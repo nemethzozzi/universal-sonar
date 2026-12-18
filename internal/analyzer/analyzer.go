@@ -29,7 +29,14 @@ var defaultExclusions = []string{
 var testInclusions = []string{
 	"**/*.test.js", "**/*.test.jsx", "**/*.test.ts", "**/*.test.tsx",
 	"**/*.spec.js", "**/*.spec.jsx", "**/*.spec.ts", "**/*.spec.tsx",
-	"**/tests/**", "**/__tests__/**", "**/test_*.py", "**/*_test.py",
+	"**/tests/**", "**/__tests__/**", "**/test/**", "**/test_*.py", "**/*_test.py",
+}
+
+var ignoredSourceDirs = map[string]bool{
+	".git": true, "node_modules": true, ".venv": true, "venv": true,
+	"dist": true, "build": true, ".next": true, ".nuxt": true,
+	"vendor": true, "coverage": true, "htmlcov": true, "__pycache__": true,
+	".scannerwork": true, ".angular": true, "tests": true, "__tests__": true, "test": true,
 }
 
 // Analyze inspects project directories, exclusions, tests, and existing coverage reports.
@@ -57,7 +64,11 @@ func discoverSourcesAndTests(absRoot string, report *model.DetectionReport) ([]s
 	var sources []string
 	var tests []string
 
-	// Inspect root and detected sub-apps.
+	subAppSet := map[string]bool{}
+	for _, sa := range report.SubApps {
+		subAppSet[filepath.ToSlash(sa.Path)] = true
+	}
+
 	roots := []string{"."}
 	for _, sa := range report.SubApps {
 		roots = append(roots, sa.Path)
@@ -71,40 +82,52 @@ func discoverSourcesAndTests(absRoot string, report *model.DetectionReport) ([]s
 
 		// Standard source subdirectories inside this root.
 		// Only treat `app`/`pages` as source roots for JS/TS apps (e.g. Next.js), not Django apps inside `api/`.
+		_, hasPkg := os.Stat(filepath.Join(base, "package.json"))
+		isJS := hasPkg == nil
 		candidates := []string{"src", "lib"}
-		if _, err := os.Stat(filepath.Join(base, "package.json")); err == nil {
+		if isJS {
 			candidates = []string{"src", "app", "pages", "lib"}
 		}
-		foundSubSrc := false
+
+		var subSources []string
 		for _, cand := range candidates {
 			p := filepath.Join(base, cand)
 			if isDir(p) && hasCodeFiles(p) {
-				joined := joinRel(rel, cand)
-				sources = appendUnique(sources, joined)
-				foundSubSrc = true
+				subSources = appendUnique(subSources, joinRel(rel, cand))
 			}
 		}
 
-		// Sub-app without src/ (e.g., Django `api/` or Python `domain/`) -> index the sub-app folder itself.
-		if rel != "." && !foundSubSrc && hasCodeFiles(base) {
-			sources = appendUnique(sources, rel)
+		unmatched := findUnmatchedCodeDirs(base, rel, candidates, subAppSet)
+
+		if rel != "." {
+			if (len(subSources) == 0 || (!isJS && len(unmatched) > 0)) && hasCodeFiles(base) {
+				// Index the sub-app root itself so Django/Python apps (e.g. app/ alongside lib/) are covered without overlap.
+				sources = appendUnique(sources, rel)
+			} else {
+				sources = appendUnique(sources, subSources...)
+			}
+		} else {
+			sources = appendUnique(sources, subSources...)
+			if !isJS && len(subSources) > 0 {
+				sources = appendUnique(sources, unmatched...)
+			}
 		}
 
-		// Standalone non-overlapping test folders.
+		// Standalone test folders (excluded from sonar.sources via sonar.exclusions).
 		for _, tCand := range []string{"tests", "__tests__", "test"} {
 			p := filepath.Join(base, tCand)
 			if isDir(p) {
-				tRel := joinRel(rel, tCand)
-				if !isSubpathOfAny(tRel, sources) {
-					tests = appendUnique(tests, tRel)
-				}
+				tests = appendUnique(tests, joinRel(rel, tCand))
 			}
 		}
 	}
 
-	// Catch top-level shared code directories (e.g., `domain/`, `shared/`) not matched by manifest providers.
+	// Catch top-level shared code directories (e.g., `domain/`, `shared/`) not already covering detected sub-apps.
 	if len(report.SubApps) > 0 {
 		for _, extra := range []string{"domain", "shared", "common", "packages"} {
+			if hasSubAppOrSourceUnder(report.SubApps, sources, extra) {
+				continue
+			}
 			p := filepath.Join(absRoot, extra)
 			if isDir(p) && !containsStr(sources, extra) && hasCodeFiles(p) {
 				sources = appendUnique(sources, extra)
@@ -115,9 +138,141 @@ func discoverSourcesAndTests(absRoot string, report *model.DetectionReport) ([]s
 	if len(sources) == 0 {
 		sources = []string{"."}
 	}
+	sources = CollapseOverlappingPaths(sources)
+
+	// Ensure colocated test files inside source roots (e.g., src/index.test.ts, api/app/test_views.py) are covered by sonar.tests.
+	for _, src := range sources {
+		srcAbs := absRoot
+		if src != "." {
+			srcAbs = filepath.Join(absRoot, src)
+		}
+		if hasColocatedTestFiles(srcAbs, src, tests) {
+			tests = appendUnique(tests, src)
+		}
+	}
+
 	sort.Strings(sources)
 	sort.Strings(tests)
 	return sources, tests
+}
+
+// CollapseOverlappingPaths removes child paths already covered by a parent path in the same list.
+func CollapseOverlappingPaths(paths []string) []string {
+	if len(paths) <= 1 {
+		return paths
+	}
+	sorted := append([]string(nil), paths...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i] == "." {
+			return true
+		}
+		if sorted[j] == "." {
+			return false
+		}
+		di := strings.Count(sorted[i], "/")
+		dj := strings.Count(sorted[j], "/")
+		if di != dj {
+			return di < dj
+		}
+		return sorted[i] < sorted[j]
+	})
+
+	var out []string
+	for _, p := range sorted {
+		if !isSubpathOfAny(p, out) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func findUnmatchedCodeDirs(base, rel string, candidates []string, subAppSet map[string]bool) []string {
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	candSet := map[string]bool{}
+	for _, c := range candidates {
+		candSet[c] = true
+	}
+
+	var out []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") || ignoredSourceDirs[name] || candSet[name] {
+			continue
+		}
+		joined := joinRel(rel, name)
+		if rel == "." && (subAppSet[joined] || name == "apps" || name == "packages") {
+			continue
+		}
+		if hasCodeFiles(filepath.Join(base, name)) {
+			out = append(out, joined)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hasSubAppOrSourceUnder(subApps []model.SubAppInfo, sources []string, dir string) bool {
+	prefix := dir + "/"
+	for _, sa := range subApps {
+		p := filepath.ToSlash(sa.Path)
+		if p == dir || strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	for _, s := range sources {
+		if s == dir || strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasColocatedTestFiles(srcAbs, srcRel string, existingTests []string) bool {
+	found := false
+	_ = filepath.WalkDir(srcAbs, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if ignoredSourceDirs[name] || strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+			relFromSrc, rErr := filepath.Rel(srcAbs, path)
+			if rErr == nil && relFromSrc != "." {
+				fullRel := joinRel(srcRel, filepath.ToSlash(relFromSrc))
+				if isSubpathOfAny(fullRel, existingTests) {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if isTestFilename(d.Name()) {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+func isTestFilename(name string) bool {
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "test_") && strings.HasSuffix(lower, ".py") {
+		return true
+	}
+	if strings.HasSuffix(lower, "_test.py") {
+		return true
+	}
+	for _, ext := range []string{".js", ".jsx", ".ts", ".tsx"} {
+		if strings.HasSuffix(lower, ".test"+ext) || strings.HasSuffix(lower, ".spec"+ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func buildExclusions(absRoot string, report *model.DetectionReport) []string {
@@ -136,7 +291,7 @@ func buildExclusions(absRoot string, report *model.DetectionReport) []string {
 	}
 
 	// Exclude test files from main sources so SonarQube never double-indexes.
-	excl = appendUnique(excl, "**/tests/**", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py")
+	excl = appendUnique(excl, "**/tests/**", "**/__tests__/**", "**/test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py")
 
 	for _, pat := range parseGitignoreDirs(absRoot) {
 		excl = appendUnique(excl, pat)

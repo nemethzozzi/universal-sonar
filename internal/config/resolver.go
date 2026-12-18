@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/nemethzozzi/universal-sonar/internal/analyzer"
 	"github.com/nemethzozzi/universal-sonar/internal/model"
 )
 
@@ -103,6 +104,7 @@ func Resolve(rootDir string, report *model.DetectionReport, opts Options) (*mode
 	if len(resolved.Sources) == 0 {
 		resolved.Sources = []string{"."}
 	}
+	resolved.Sources = analyzer.CollapseOverlappingPaths(resolved.Sources)
 	return resolved, nil
 }
 
